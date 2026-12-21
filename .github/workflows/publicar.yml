@@ -1,0 +1,69 @@
+name: Organizar dados públicos do FDH
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dados/*.json'
+      - 'entrega/*.json'
+      - '.github/workflows/publicar.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: entrega-publica
+  cancel-in-progress: false
+jobs:
+  publicar:
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Validar, montar edições e indexar jogos
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import json, datetime, re
+          from pathlib import Path
+          def save(path, obj):
+              if path.is_symlink(): raise ValueError(path)
+              path.write_text(json.dumps(obj,ensure_ascii=False,sort_keys=True,allow_nan=False,separators=(",",":"))+"\n")
+          root=Path("dados")
+          if any(Path(p).is_symlink() for p in ("dados","entrega","agenda")): raise ValueError("Link inválido")
+          root.mkdir(exist_ok=True)
+          Path("agenda").mkdir(exist_ok=True)
+          for file in Path("entrega").glob("*.json"):
+              if not re.fullmatch(r"(?:\d{4}-\d{2}-\d{2}|desempenho)\.json",file.name): raise ValueError(file)
+              src=json.loads(file.read_bytes())
+              if file.stem=="desempenho":
+                  save(root/file.name,dict(simulacao=True,grupos=src["grupos"]))
+              else:
+                  save(root/file.name,dict(versao=1,data=file.stem,**src["blocos"]))
+          index=[]
+          for file in sorted(root.glob("????-??-??.json")):
+              day=datetime.date.fromisoformat(file.stem).isoformat()
+              d=json.loads(file.read_bytes())
+              if d["data"]!=day: raise ValueError(day)
+              games={}
+              def add(row):
+                  key=row["jid"]
+                  item=games.setdefault(key,dict(jid=key,projecoes=0,entradas=0))
+                  for field in ("mandante","visitante","competicao","inicio_utc"):
+                      if row.get(field): item[field]=row[field]
+                  return item
+              for row in d.get("previa",{}).get("jogos",[])+d.get("times",[]): add(row)
+              for kind,label in [("palpites","projecoes"),("entradas","entradas")]:
+                  for row in d.get(kind,{}).get("itens",[]):
+                      add(row)[label]+=1
+              items=sorted(games.values(),key=lambda g:(g.get("inicio_utc",""),g["jid"]))
+              save(Path("agenda")/file.name,dict(data=day,jogos=items))
+              index.append(dict(data=day,jogos=len(items),arquivo=str(file),agenda="agenda/"+file.name))
+          if not index: raise ValueError("Sem edições")
+          save(Path("indice.json"),index)
+          PY
+          git add -- agenda dados indice.json
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=FDH -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Organizar edições e calendário público'
+          git push origin HEAD:main
