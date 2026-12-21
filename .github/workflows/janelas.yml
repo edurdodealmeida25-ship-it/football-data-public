@@ -1,0 +1,58 @@
+name: Conferir janelas públicas de futebol
+on:
+  schedule:
+    - cron: '23,53 * * * *'
+      timezone: America/Sao_Paulo
+  push:
+    branches: [main]
+    paths: ['.github/workflows/janelas.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: janelas-publicas
+  cancel-in-progress: true
+jobs:
+  conferir:
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            agenda
+            dados
+      - name: Verificar agenda, cobertura e atualizações
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          tz=ZoneInfo('America/Sao_Paulo')
+          now=dt.datetime.now(tz)
+          def parse(v):
+              t=dt.datetime.fromisoformat(v)
+              if not t.tzinfo: raise ValueError('Horário sem fuso')
+              return t.astimezone(tz)
+          def check(day,now):
+              path=Path(f'agenda/{day}.json')
+              if not path.exists():
+                  return f'{day}: agenda indisponível', day==now.date()
+              rows=json.loads(path.read_bytes())['jogos']
+              data=json.loads(Path(f'dados/{day}.json').read_bytes())
+              assert data['data']==str(day)
+              starts=[parse(x['inicio_utc']) for x in rows if x.get('inicio_utc')]
+              assert len(starts)==len(rows)
+              near=sum(0<(t-now).total_seconds()<=7200 for t in starts)
+              past=sum((now-t).total_seconds()>=7200 for t in starts)
+              stamp=data.get('palpites',{}).get('gerado_utc')
+              late=bool(near and (not stamp or (now-parse(stamp)).total_seconds()>7200))
+              return f'{day}: {len(rows)} jogos, {near} nas próximas 2h, {past} iniciados há pelo menos 2h, atualização pendente: {late}',late
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+              for offset in (0,1):
+                  msg,warn=check(now.date()+dt.timedelta(days=offset),now)
+                  print(msg,file=out)
+                  print(('::warning::' if warn else '')+msg)
+          PY
