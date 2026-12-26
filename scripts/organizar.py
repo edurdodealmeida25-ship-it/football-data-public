@@ -56,6 +56,9 @@ def day_index(d):
         for block, field in (("palpites","projecoes"),("entradas","entradas")):
             if games[key][field] is None and d.get(block,{}).get("status") in ("ok","sem_entradas"):
                 games[key][field]=0
+    for key,name in d.get("arbitros",{}).items():
+        if not isinstance(name,str) or not name.strip(): raise ValueError("Árbitro inválido")
+        if key in games: games[key]["arbitro"]=name
     out=dict(data=day,jogos=sorted(games.values(),key=lambda g:(g["inicio_utc"],g["jid"])))
     if feed:
         out.update({k:feed[k] for k in ("cobertura","agenda_utc","gerado_utc") if k in feed})
@@ -76,7 +79,7 @@ def organize(base=Path(".")):
         old=read(root/file.name) if (root/file.name).exists() else {}
         # Legacy writers may omit the new supplemental blocks. Keep the last known
         # public snapshot until replaced, never present its timestamp as current.
-        retained={k:old[k] for k in ("agenda","previa_liga") if k in old and k not in new}
+        retained={k:old[k] for k in ("agenda","previa_liga","arbitros") if k in old and k not in new}
         save(root/file.name,dict(versao=1,data=file.stem,**retained,**new))
     index=[]
     for file in sorted(root.glob("????-??-??.json")):
