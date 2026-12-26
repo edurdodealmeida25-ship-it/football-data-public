@@ -14,6 +14,9 @@ class AgendaTests(unittest.TestCase):
         self.assertEqual([(r["jid"],r["projecoes"],r["entradas"]) for r in out["jogos"]],[("a",1,0),("b",None,None)])
     def test_empty(self):
         self.assertEqual(day_index(dict(data="2026-12-22",agenda=dict(cobertura="completa",jogos=[])))["jogos"],[])
+    def test_arbitro_so_no_jogo_conhecido(self):
+        out=day_index(dict(data="2026-12-22",agenda=dict(jogos=[game("a"),game("b")]),arbitros={"a":"Fulano","z":"Outro"}))
+        self.assertEqual([(r["jid"],r.get("arbitro")) for r in out["jogos"]],[("a","Fulano"),("b",None)])
     def test_wrong_day(self):
         with self.assertRaises(ValueError):
             day_index(dict(data="2026-12-23",agenda=dict(jogos=[game("a")])))
